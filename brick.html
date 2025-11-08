@@ -1,0 +1,1099 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>FRAGMENTS</title>
+<style>
+  :root{--bg:#0a0a0a;--bg2:#141414;--fg:#fff;--muted:#9aa0a6}
+  html,body{height:100%;margin:0;font-family:monospace;background:linear-gradient(180deg,#0a0a0a 0%, #050505 100%);color:var(--fg)}
+  .center{height:100vh;display:flex;align-items:center;justify-content:center}
+  #game-wrap{position:relative; width:800px; height:600px; box-shadow:0 10px 40px rgba(0,0,0,.7); border:1px solid #222; background:transparent; overflow:hidden}
+  canvas{display:block}
+  .hud{position:absolute;left:12px;right:12px;top:12px;display:flex;justify-content:space-between;color:#ddd;font-size:14px;pointer-events:none}
+  .overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(0,0,0,.88);text-align:center;padding:20px}
+  .title{font-size:26px;letter-spacing:6px;margin:0 0 8px}
+  .muted{color:rgba(255,255,255,.55)}
+  button{background:transparent;border:1px solid #ddd;color:#fff;padding:10px 22px;cursor:pointer;margin:8px}
+  button:hover{background:#fff;color:#000}
+  .small{font-size:13px;color:rgba(255,255,255,.6)}
+  .disabled{opacity:.3;pointer-events:none}
+  .center-col{display:flex;flex-direction:column;align-items:center}
+  .hint{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);color:rgba(255,255,255,.6);font-size:13px}
+  .notification{position:absolute;top:60px;left:50%;transform:translateX(-50%);color:rgba(200,200,200,.85);font-size:13px}
+  .mood-btn{padding:10px 18px;margin:8px;border-radius:6px}
+  .selected { outline: 2px solid #fff; }
+  /* Story scroll */
+  #storyWrap { position:absolute; inset:0; display:flex; align-items:flex-end; justify-content:center; pointer-events:none; }
+  #story { width:70%; color:#ddd; font-size:16px; line-height:1.6; text-align:center; transform:translateY(120%); opacity:0; }
+</style>
+</head>
+<body>
+<div class="center">
+  <div id="game-wrap">
+    <canvas id="game" width="800" height="600"></canvas>
+
+    <div class="hud" id="hud">
+      <div id="level">LEVEL 1/100</div>
+      <div id="score">SCORE 0</div>
+      <div id="balls">BALLS 5 | RETRIES 4</div>
+    </div>
+
+    <!-- Story scroll -->
+    <div id="storyWrap" style="display:none">
+      <div id="story"></div>
+    </div>
+
+    <!-- Mood select overlay (first shown after story/menu) -->
+    <div id="moodSelect" class="overlay" style="display:none; pointer-events:auto">
+      <h1 class="title">BRICK BREAKER:FRAGMENTS</h1>
+      <p class="muted">Choose your mood — music will follow</p>
+      <div style="margin-top:20px;display:flex;gap:12px">
+        <button id="moodCalm" class="mood-btn">Calm</button>
+        <button id="moodAggressive" class="mood-btn">Aggressive</button>
+      </div>
+      <div style="margin-top:18px">
+        <button id="moodContinue" class="small">CONTINUE</button>
+      </div>
+      <div style="margin-top:16px" class="small muted">
+        ← → MOVE &nbsp; • &nbsp; X SHOOT (when gun active) &nbsp; • &nbsp; DOUBLE-SPACE LAUNCH
+      </div>
+      <div style="font-size:11px;color:#bbb;margin-top:12px">(Mood continue acts as the user gesture to start SoundCloud playback.)</div>
+    </div>
+
+    <div id="menu" class="overlay" style="display:none; pointer-events:auto">
+      <h1 class="title">FRAGMENTS</h1>
+      <p class="muted">"What's broken still remembers."</p>
+      <div id="continue-block" style="margin-top:18px"></div>
+      <div style="margin-top:18px">
+        <button id="startBtn">BEGIN</button>
+        <button id="startOverBtn" class="small">START OVER (CURRENT LEVEL)</button>
+      </div>
+      <div style="margin-top:16px" class="small muted">
+        ← → MOVE &nbsp; • &nbsp; X SHOOT (when gun active) &nbsp; • &nbsp; DOUBLE-SPACE LAUNCH
+      </div>
+    </div>
+
+    <div id="paused" class="overlay" style="display:none; pointer-events:auto">
+      <div style="font-size:48px;margin-bottom:8px">⏸</div>
+      <div style="font-size:20px;margin-bottom:10px">PAUSED</div>
+      <div class="small muted">Press SPACE to continue</div>
+    </div>
+
+    <div id="levelComplete" class="overlay" style="display:none; pointer-events:auto">
+      <p id="levelQuote" style="font-size:22px;margin:0 0 18px;color:rgba(255,255,255,.9);font-style:italic"></p>
+      <div id="levelStats" style="margin-bottom:12px;color:rgba(200,200,200,.85)"></div>
+      <div>
+        <button id="nextBtn">CONTINUE</button>
+      </div>
+    </div>
+
+    <div id="gameOver" class="overlay" style="display:none; pointer-events:auto">
+      <p id="gameOverQuote" style="font-size:22px;margin:0 0 18px;font-style:italic"></p>
+      <div style="font-size:20px;margin-bottom:12px">FINAL SCORE: <span id="finalScore">0</span></div>
+      <div>
+        <button id="retryBtn">RETRY</button>
+        <button id="restartBtn">START OVER (CURRENT LEVEL)</button>
+      </div>
+    </div>
+
+    <!-- Instruction text (only visible in menu & overlays; hidden during active gameplay) -->
+    <div id="hint" class="hint" style="display:none">← → MOVE • X SHOOT (when gun active) • DOUBLE-SPACE LAUNCH</div>
+
+    <div id="notif" class="notification" style="display:none"></div>
+
+    <!-- SoundCloud hidden widgets for playback (Calm1, Calm2, Aggressive) -->
+    <iframe id="scCalm1" width="1" height="1" scrolling="no" frameborder="no" allow="autoplay"
+      src="https://w.soundcloud.com/player/?url=https%3A//soundcloud.com/eternityfounddead/stellar&auto_play=false&hide_related=true&show_comments=false&show_user=true&show_reposts=false&visual=false"></iframe>
+
+    <iframe id="scCalm2" width="1" height="1" scrolling="no" frameborder="no" allow="autoplay"
+      src="https://w.soundcloud.com/player/?url=https%3A//on.soundcloud.com/8t1fb5ZXQ40i6TpQ9V&auto_play=false&hide_related=true&show_comments=false&show_user=true&show_reposts=false&visual=false"></iframe>
+
+    <iframe id="scAgg" width="1" height="1" scrolling="no" frameborder="no" allow="autoplay"
+      src="https://w.soundcloud.com/player/?url=https%3A//soundcloud.com/user-480687818/funk-universo-slowed-irokz&auto_play=false&hide_related=true&show_comments=false&show_user=true&show_reposts=false&visual=false"></iframe>
+
+    <script src="https://w.soundcloud.com/player/api.js"></script>
+  </div>
+</div>
+
+<script>
+(() => {
+  // Canvas + constants
+  const CANVAS_WIDTH = 800, CANVAS_HEIGHT = 600;
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+
+  // DOM
+  const hudLevel = document.getElementById('level');
+  const hudScore = document.getElementById('score');
+  const hudBalls = document.getElementById('balls');
+  const menu = document.getElementById('menu');
+  const paused = document.getElementById('paused');
+  const levelComplete = document.getElementById('levelComplete');
+  const gameOver = document.getElementById('gameOver');
+  const startBtn = document.getElementById('startBtn');
+  const startOverBtn = document.getElementById('startOverBtn');
+  const nextBtn = document.getElementById('nextBtn');
+  const retryBtn = document.getElementById('retryBtn');
+  const restartBtn = document.getElementById('restartBtn');
+  const continueBlock = document.getElementById('continue-block');
+  const levelQuote = document.getElementById('levelQuote');
+  const levelStats = document.getElementById('levelStats');
+  const gameOverQuote = document.getElementById('gameOverQuote');
+  const finalScore = document.getElementById('finalScore');
+  const notif = document.getElementById('notif');
+
+  // mood DOM
+  const moodSelect = document.getElementById('moodSelect');
+  const moodCalm = document.getElementById('moodCalm');
+  const moodAggressive = document.getElementById('moodAggressive');
+  const moodContinue = document.getElementById('moodContinue');
+
+  // story DOM
+  const storyWrap = document.getElementById('storyWrap');
+  const storyEl = document.getElementById('story');
+
+  // SC iframes
+  const scCalm1Frame = document.getElementById('scCalm1');
+  const scCalm2Frame = document.getElementById('scCalm2');
+  const scAggFrame = document.getElementById('scAgg');
+
+  // SC Widgets
+  let scCalm1Widget = null;
+  let scCalm2Widget = null;
+  let scAggWidget = null;
+
+  // Quotes
+  const quotes = {
+    start: [ "We believe in you — you need no power-ups.","No tricks. Just skill.","Power-ups are for the weak.","Real players don't beg for bonuses.","You've got everything you need — yourself.","Mastery needs no shortcuts.","Real power is control.","No luck, no aid. Only precision.","You've come too far to give up now.","Let your focus speak for you.","Every brick is a lesson.","Calm hands. Sharp mind.","One move at a time.","Legends don't warm up. They show up.","Fear less. Aim more.","You're built for this.","Patience is power.","You win by rhythm, not rage.","The calmest hand breaks the hardest brick","Precision over panic","Every bounce tells you something","It's not a battle. It's a dance","Energy flows where focus goes","Every hit counts","The paddle is an extension of you","One perfect shot beats ten random hits","Focus sharpens your luck","Your aim is your weapon","Aim steady. Breathe steady","The perfect bounce exists — find it","Skill over everything","Keep calm, you're built different","The ball listens to you","Fear no brick","Clean moves only","Unbreakable focus meets unbreakable bricks","Fragments of you remain in every level","Every hit completes your story","You're piecing greatness together","Every fragment matters","The walls fall — you remain","Every bounce rebuilds you","What breaks you, builds you." ],
+    failure: ["Lost once? Learn twice.","Fall, learn, repeat, rise.","Pain makes legends.","Reset isn't failure — it's training.","Even fragments can rebuild greatness.","No defeat lasts forever.","You don't start over — you start smarter.","Real players respawn stronger.","A miss only means you're trying.","You can't break what refuses to quit.","Losing is only failure if you stop trying.","You've done harder things.","Take a breath — and strike.","Mistakes are just data.","It's okay to restart — legends always do.","Silence wins again.","You lost more than a ball.","Echoes fade when you stop listening.","Patience cracked.","Try again — maybe this time it'll remember you.","Shattered, but still whole.","If you're seeing this, you're still in the fight.","Every player before you quit.","Restarting means you still care.","Don't blink. This level remembers." ],
+    victory: ["You've earned your silence.","Even echoes bow to persistence.","Another wall remembers your touch.","Peace… for now.","One more piece restored.","You make this look too easy","This level's not ready for you","No pressure — just perfection","Even the hard bricks fear you","You don't play — you dominate","You and the paddle — that's the story","The game's watching you","Stay smooth. Stay silent","You're not fighting — you're flowing","The moment you relax, you win","We're rooting for you","You're closer than you think","You've got this — again and again","Keep that rhythm alive","You've already won — this is proof","You're not playing FRAGMENTS — you are FRAGMENTS." ]
+  };
+
+  // Game state
+  let state = 'menu';
+  let currentLevel = (() => { const s = localStorage.getItem('fragmentsLevel'); return s ? parseInt(s,10) : 1; })();
+  let ballsRemaining = 5;
+  let retriesLeft = 4; // 4 retries per level
+  let score = (() => { const s = localStorage.getItem('fragmentsScore'); return s ? parseInt(s,10) : 0; })();
+  let combo = 0, showCombo = false;
+  let gameLoopId = null;
+  let savedBricks = null;
+  let failedLevel = null;
+  let selectedMood = localStorage.getItem('fragmentsMood') || null;
+
+  // Ball-on-paddle control
+  let ballOnPaddle = false; // true when a spawned ball sits on paddle waiting for double-space
+  let lastSpaceTime = 0;
+  const DOUBLE_SPACE_WINDOW = 350; // ms window for double-tap
+
+  // Game object
+  const game = {
+    paddle: { x: 400-50, y: 560, width: 100, height: 12, speed:10 },
+    ball: { x:400, y:540, dx:0, dy:0, radius:6, trail:[] },
+    bricks: [],
+    particles: [],
+    powerUps: [],
+    activePowerUps: [],
+    keys: {},
+    bullets: [],
+    gunCooldown: 0,
+    dustParticles: [],
+    gameTime:0,
+    combo:0,
+    comboTimer:0,
+    maxCombo:0,
+    perfectHits:0,
+    baseSpeed:4,
+    levelSpeedBoost:1
+  };
+
+  // Utility
+  const rand = (a,b)=> Math.random()*(b-a)+a;
+  const clamp = (v,a,b)=> Math.max(a,Math.min(b,v));
+  function pick(arr){ return arr[Math.floor(Math.random()*arr.length)]; }
+
+  // Brick creation
+  function createBrickAt(row, col, offsetX, offsetY, brickWidth, brickHeight, padding, level) {
+    const r = Math.random();
+    let type, hits;
+    if (r < 0.08 && level >= 9) { type='obsidian'; hits=5; }
+    else if (r < 0.2 && level >=4) { type='black'; hits=3; }
+    else if (r < 0.5) { type='mud'; hits=1; }
+    else { type='red'; hits=2; }
+
+    const b = {
+      x: offsetX + col * (brickWidth + padding),
+      y: offsetY + row * (brickHeight + padding),
+      width: brickWidth,
+      height: brickHeight,
+      type, hits, maxHits: hits, alive:true,
+      hasGun: (type === 'black' && Math.random() < 0.15)
+    };
+    game.bricks.push(b);
+  }
+
+  // initLevel (guarantees >=4 gun bricks)
+  function initLevel(level) {
+    game.bricks = [];
+    game.particles = [];
+    game.powerUps = [];
+    game.activePowerUps = [];
+    game.bullets = [];
+    game.gameTime = 0;
+    game.combo = 0;
+    game.comboTimer = 0;
+    game.maxCombo = 0;
+    game.perfectHits = 0;
+    ballOnPaddle = false;
+
+    game.levelSpeedBoost = Math.min(1 + (level * 0.02), 3);
+    game.baseSpeed = 4;
+
+    const rows = Math.min(4 + Math.floor(level / 10), 9);
+    const cols = Math.min(8 + Math.floor(level / 15), 13);
+    const brickWidth = 70; const brickHeight = 25; const padding = 5;
+    const offsetX = (CANVAS_WIDTH - (cols * (brickWidth + padding))) / 2;
+    const offsetY = 60;
+
+    // formations (same as before)
+    if (level <= 10) {
+      for (let row=0; row<rows; row++){
+        for (let col=0; col<cols; col++){
+          const offset = (level % 5);
+          if (col >= row - offset && col < cols - row + offset) createBrickAt(row,col,offsetX,offsetY,brickWidth,brickHeight,padding,level);
+        }
+      }
+    } else if (level <= 20) {
+      for (let row=0; row<rows; row++){
+        for (let col=0; col<cols; col++){
+          const wave = Math.sin((col + level * 0.5) * (0.5 + level * 0.05)) * 1.8;
+          if (Math.abs(row - 3 - wave) < 1.5) createBrickAt(row,col,offsetX,offsetY,brickWidth,brickHeight,padding,level);
+        }
+      }
+    } else if (level <= 40) {
+      for (let row=0; row<rows; row++){
+        for (let col=0; col<cols; col++){
+          if ((row + col + level) % (3 + level % 3) !== 0) createBrickAt(row,col,offsetX,offsetY,brickWidth,brickHeight,padding,level);
+        }
+      }
+    } else if (level <= 60) {
+      const centerRow = Math.floor(rows/2), centerCol = Math.floor(cols/2);
+      const variation = level % 5;
+      for (let row=0; row<rows; row++){
+        for (let col=0; col<cols; col++){
+          const distX = Math.abs(col - centerCol), distY = Math.abs(row - centerRow);
+          if ((distX + distY <= centerRow + variation) || (distX === distY && level % 2 === 0))
+            createBrickAt(row,col,offsetX,offsetY,brickWidth,brickHeight,padding,level);
+        }
+      }
+    } else if (level <= 80) {
+      const centerRow = rows/2, centerCol = cols/2;
+      for (let row=0; row<rows; row++){
+        for (let col=0; col<cols; col++){
+          const dist = Math.sqrt((row-centerRow)**2 + (col-centerCol)**2);
+          if (Math.floor(dist * (1 + level * 0.02)) % (2 + level % 3) === 0) createBrickAt(row,col,offsetX,offsetY,brickWidth,brickHeight,padding,level);
+        }
+      }
+    } else {
+      const levelSeed = level * 123;
+      for (let row=0; row<rows; row++){
+        for (let col=0; col<cols; col++){
+          const seed = (row * 997 + col * 761 + levelSeed) % 100;
+          const threshold = 10 + (level % 10);
+          if (seed > threshold) createBrickAt(row,col,offsetX,offsetY,brickWidth,brickHeight,padding,level);
+        }
+      }
+    }
+
+    // Guarantee at least 4 gun power-ups per level
+    let gunBricks = game.bricks.filter(b => b.hasGun);
+    if (gunBricks.length < 4) {
+      const needed = 4 - gunBricks.length;
+      const candidates = game.bricks.filter(b => b.alive && !b.hasGun);
+      for (let i = 0; i < needed && candidates.length > 0; i++) {
+        const idx = Math.floor(Math.random() * candidates.length);
+        candidates[idx].hasGun = true;
+        candidates.splice(idx, 1);
+      }
+    }
+
+    // Visual cue
+    for (const brick of game.bricks) {
+      if (brick.hasGun) brick.glow = { r:255, g:60, b:60, a:0.22 };
+      else brick.glow = null;
+    }
+
+    // place ball on paddle at start of level and wait for double-space to launch
+    game.paddle.x = CANVAS_WIDTH / 2 - game.paddle.width / 2;
+    game.ball.x = game.paddle.x + game.paddle.width/2;
+    game.ball.y = game.paddle.y - 20;
+    game.ball.dx = 0;
+    game.ball.dy = 0;
+    game.ball.trail = []; // clear trail at start
+    ballOnPaddle = true;
+
+    savedBricks = JSON.parse(JSON.stringify(game.bricks));
+    showNotif(pick(quotes.start), 1300);
+  }
+
+  // particles & visuals
+  function createParticles(x,y,type){
+    const colors = { mud:'#8B6F47', red:'#A0382F', black:'#C0C0C0', obsidian:'#666666' };
+    for (let i=0;i<10;i++){
+      game.particles.push({
+        x,y,
+        vx:(Math.random()-0.5)*5,
+        vy:(Math.random()-0.5)*5,
+        life:40, opacity:1, color:colors[type]||'#fff', size:Math.random()*3+2
+      });
+    }
+  }
+  function createPaddleSparks(x,y){
+    for (let i=0;i<15;i++){
+      const angle = (Math.PI/3) + (Math.random()*Math.PI/3);
+      const speed = Math.random()*4+2;
+      game.particles.push({
+        x,y,
+        vx: Math.cos(angle)*speed*(Math.random()>0.5?1:-1),
+        vy: -Math.sin(angle)*speed,
+        life:25, opacity:1, color:'#FFD700', size:Math.random()*2.5+1
+      });
+    }
+  }
+
+  // powerups
+  function spawnPowerUp(x,y){
+    game.powerUps.push({ x, y, type:'gun', vy:2.5, size:28, age:0 });
+  }
+  function activatePowerUp(type){
+    if (type === 'gun') {
+      game.activePowerUps.push({ type:'gun', duration:600 });
+      showNotif('🔫 GUN ACTIVE - Press X to shoot', 1400);
+    }
+  }
+
+  // update loop
+  function updateGame(){
+    game.gameTime++;
+    // combo timer
+    if (game.comboTimer > 0){
+      game.comboTimer--;
+      if (game.comboTimer === 0){
+        game.combo = 0; combo = 0; showCombo=false;
+      }
+    }
+
+    const gameplaySpeedMultiplier = Math.min(1.8, 1 + (game.gameTime / 1800));
+    const totalSpeedMultiplier = game.levelSpeedBoost * gameplaySpeedMultiplier;
+    const timeScale = 1;
+    const hasGun = game.activePowerUps.some(p => p.type === 'gun');
+
+    // dust
+    game.dustParticles.forEach(p=>{
+      p.x += p.vx; p.y += p.vy;
+      if (p.y > CANVAS_HEIGHT){ p.y=0; p.x=Math.random()*CANVAS_WIDTH; }
+      if (p.x<0||p.x>CANVAS_WIDTH) p.vx *= -1;
+    });
+
+    // paddle movement
+    if (game.keys['ArrowLeft'] && game.paddle.x > 0) game.paddle.x -= game.paddle.speed;
+    if (game.keys['ArrowRight'] && game.paddle.x < CANVAS_WIDTH - game.paddle.width) game.paddle.x += game.paddle.speed;
+
+    // if ball is on paddle, lock ball position to paddle
+    if (ballOnPaddle) {
+      game.ball.x = game.paddle.x + game.paddle.width/2;
+      game.ball.y = game.paddle.y - 20;
+    } else {
+      // gun shooting
+      if (game.keys['x'] && hasGun && game.gunCooldown <= 0){
+        game.bullets.push({ x: game.paddle.x + game.paddle.width/2, y: game.paddle.y, vy:-10 });
+        game.gunCooldown = 20;
+      }
+      game.gunCooldown = Math.max(0, game.gunCooldown-1);
+
+      // bullets update
+      game.bullets = game.bullets.filter(bullet=>{
+        bullet.y += bullet.vy;
+        for (let brick of game.bricks){
+          if (brick.alive && bullet.x > brick.x && bullet.x < brick.x + brick.width &&
+              bullet.y > brick.y && bullet.y < brick.y + brick.height){
+            brick.hits--;
+            if (brick.hits <= 0){
+              brick.alive = false;
+              if (brick.hasGun) spawnPowerUp(brick.x + brick.width/2, brick.y + brick.height/2);
+              game.combo++; game.comboTimer = 180; if (game.combo > game.maxCombo) game.maxCombo = game.combo;
+              combo = game.combo; showCombo = true;
+              const comboMultiplier = Math.min(1 + (game.combo * 0.2), 5);
+              const points = Math.floor(brick.maxHits * 10 * comboMultiplier);
+              score += points;
+            }
+            createParticles(brick.x + brick.width/2, brick.y + brick.height/2, brick.type);
+            return false;
+          }
+        }
+        return bullet.y > 0;
+      });
+
+      // ball movement
+      const ball = game.ball;
+      ball.x += ball.dx * timeScale * totalSpeedMultiplier;
+      ball.y += ball.dy * timeScale * totalSpeedMultiplier;
+      ball.trail.push({ x:ball.x, y:ball.y });
+      if (ball.trail.length > 10) ball.trail.shift();
+
+      // walls
+      if (ball.x <= ball.radius || ball.x >= CANVAS_WIDTH - ball.radius) ball.dx *= -1;
+      if (ball.y <= ball.radius) ball.dy *= -1;
+
+      // paddle collision
+      if (ball.y + ball.radius >= game.paddle.y &&
+          ball.y - ball.radius <= game.paddle.y + game.paddle.height &&
+          ball.x >= game.paddle.x &&
+          ball.x <= game.paddle.x + game.paddle.width) {
+        ball.dy = -Math.abs(ball.dy);
+        const hitPos = (ball.x - game.paddle.x) / game.paddle.width;
+        ball.dx = (hitPos - 0.5) * 8;
+        const centerDist = Math.abs(hitPos - 0.5);
+        if (centerDist < 0.15) {
+          game.perfectHits++;
+          createPaddleSparks(ball.x, game.paddle.y);
+          for (let i=0;i<5;i++){
+            game.particles.push({
+              x:ball.x, y:game.paddle.y,
+              vx:(Math.random()-0.5)*6, vy:-Math.random()*4 - 2,
+              life:30, opacity:1, color:'#00FFFF', size:Math.random()*3+2
+            });
+          }
+        } else createPaddleSparks(ball.x, game.paddle.y);
+      }
+
+      // brick collision
+      for (let brick of game.bricks){
+        if (!brick.alive) continue;
+        if (ball.x + ball.radius > brick.x &&
+            ball.x - ball.radius < brick.x + brick.width &&
+            ball.y + ball.radius > brick.y &&
+            ball.y - ball.radius < brick.y + brick.height) {
+
+          const overlapX = Math.min(
+            ball.x + ball.radius - brick.x,
+            brick.x + brick.width - (ball.x - ball.radius)
+          );
+          const overlapY = Math.min(
+            ball.y + ball.radius - brick.y,
+            brick.y + brick.height - (ball.y - ball.radius)
+          );
+          if (overlapX < overlapY) ball.dx *= -1; else ball.dy *= -1;
+
+          brick.hits--;
+          if (brick.hits <= 0){
+            brick.alive = false;
+            if (brick.hasGun) spawnPowerUp(brick.x + brick.width/2, brick.y + brick.height/2);
+            game.combo++; game.comboTimer = 180; if (game.combo > game.maxCombo) game.maxCombo = game.combo;
+            combo = game.combo; showCombo = true;
+            const comboMultiplier = Math.min(1 + (game.combo * 0.2), 5);
+            const points = Math.floor(brick.maxHits * 10 * comboMultiplier);
+            score += points;
+          }
+          createParticles(ball.x, ball.y, brick.type);
+          savedBricks = JSON.parse(JSON.stringify(game.bricks));
+          break;
+        }
+      }
+
+      // ball lost
+      if (game.ball.y > CANVAS_HEIGHT + game.ball.radius) {
+        // when ball falls off, respawn on paddle if balls remain; clear trail immediately
+        game.ball.trail = []; // clear lingering trace
+        ballsRemaining -= 1;
+        if (ballsRemaining <= 0) {
+          failedLevel = currentLevel;
+          showRandomQuote('failure', (q)=>{ gameOverQuote.textContent = q; });
+          state = 'gameOver';
+          finalScore.textContent = score;
+          saveClearOnFinish(false);
+          openOverlay('gameOver');
+        } else {
+          // spawn ball on paddle, wait for double-space to launch, keep retries logic (retriesLeft unchanged until called)
+          game.ball.x = game.paddle.x + game.paddle.width/2;
+          game.ball.y = game.paddle.y - 20;
+          game.ball.dx = 0; game.ball.dy = 0;
+          ballOnPaddle = true;
+        }
+      }
+    }
+
+    // powerups falling
+    game.powerUps = game.powerUps.filter(pu=>{
+      pu.y += pu.vy; pu.age++;
+      if (pu.x > game.paddle.x - 20 && pu.x < game.paddle.x + game.paddle.width + 20 &&
+          pu.y > game.paddle.y - 20 && pu.y < game.paddle.y + game.paddle.height + 20) {
+        activatePowerUp(pu.type);
+        return false;
+      }
+      return pu.y < CANVAS_HEIGHT + 30;
+    });
+
+    // active powerups duration
+    game.activePowerUps = game.activePowerUps.filter(p=>{ p.duration--; return p.duration>0; });
+
+    // particles update
+    game.particles = game.particles.filter(p=>{
+      p.x += p.vx; p.y += p.vy; p.life--; p.opacity -= 0.025;
+      return p.life > 0;
+    });
+
+    // level complete
+    if (game.bricks.every(b => !b.alive)) {
+      showRandomQuote('victory', (q)=>{ levelQuote.textContent = q; });
+      state = 'levelComplete';
+      openOverlay('levelComplete');
+    }
+
+    // HUD update
+    hudLevel.textContent = `LEVEL ${currentLevel}/100`;
+    hudScore.textContent = `SCORE ${score}`;
+    hudBalls.textContent = `BALLS ${ballsRemaining} | RETRIES ${retriesLeft}`;
+  }
+
+  // draw
+  function drawGame(){
+    // background
+    const g = ctx.createLinearGradient(0,0,0,CANVAS_HEIGHT);
+    g.addColorStop(0,'#1a1a1a'); g.addColorStop(1,'#0a0a0a');
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,CANVAS_WIDTH,CANVAS_HEIGHT);
+
+    // dust
+    game.dustParticles.forEach(p=>{
+      ctx.fillStyle = `rgba(255,255,255,${p.opacity})`;
+      ctx.beginPath(); ctx.arc(p.x,p.y,p.size,0,Math.PI*2); ctx.fill();
+    });
+
+    // spotlight
+    const spot = ctx.createRadialGradient(
+      game.paddle.x + game.paddle.width/2, game.paddle.y,0,
+      game.paddle.x + game.paddle.width/2, game.paddle.y,250
+    );
+    spot.addColorStop(0,'rgba(255,255,255,0.06)'); spot.addColorStop(1,'rgba(255,255,255,0)');
+    ctx.fillStyle = spot; ctx.fillRect(0,0,CANVAS_WIDTH,CANVAS_HEIGHT);
+
+    // bricks
+    for (let brick of game.bricks){
+      if (!brick.alive) continue;
+      const colors = {
+        mud: { fill:'#8B6F47', stroke:'#6B5437' },
+        red: { fill:'#A0382F', stroke:'#802C24' },
+        black: { fill:'#2a2a2a', stroke:'#606060' },
+        obsidian: { fill:'#0f0f0f', stroke:'#404040' }
+      };
+      const c = colors[brick.type] || colors.red;
+      // glow for gun bricks
+      if (brick.glow) {
+        ctx.fillStyle = `rgba(${brick.glow.r},${brick.glow.g},${brick.glow.b},${brick.glow.a})`;
+        ctx.fillRect(brick.x - 2, brick.y - 2, brick.width + 4, brick.height + 4);
+      }
+
+      ctx.fillStyle = c.fill; ctx.strokeStyle = c.stroke; ctx.lineWidth=2;
+      ctx.fillRect(brick.x, brick.y, brick.width, brick.height);
+      ctx.strokeRect(brick.x, brick.y, brick.width, brick.height);
+
+      ctx.strokeStyle = brick.type === 'obsidian' ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.25)';
+      ctx.lineWidth = 1;
+      for (let gx = brick.x + 10; gx < brick.x + brick.width; gx += 10){
+        ctx.beginPath(); ctx.moveTo(gx, brick.y); ctx.lineTo(gx, brick.y + brick.height); ctx.stroke();
+      }
+      for (let gy = brick.y + 10; gy < brick.y + brick.height; gy += 10){
+        ctx.beginPath(); ctx.moveTo(brick.x, gy); ctx.lineTo(brick.x + brick.width, gy); ctx.stroke();
+      }
+
+      if (brick.hits < brick.maxHits){
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+        const damage = 1 - (brick.hits / brick.maxHits);
+        ctx.fillRect(brick.x, brick.y, brick.width * damage, brick.height);
+      }
+
+      if (brick.hasGun && brick.alive){
+        ctx.font = 'bold 14px Arial';
+        ctx.textAlign='center'; ctx.textBaseline='middle';
+        ctx.fillStyle = 'rgba(255,255,255,0.8)';
+        ctx.fillText('🔫', brick.x + brick.width/2, brick.y + brick.height/2);
+      }
+    }
+
+    // ball trail & glow & core
+    const ball = game.ball;
+    ball.trail.forEach((pos,i)=>{
+      const alpha = (i+1)/ball.trail.length * 0.4;
+      ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+      ctx.beginPath(); ctx.arc(pos.x,pos.y,ball.radius*0.8,0,Math.PI*2); ctx.fill();
+    });
+    const bgrad = ctx.createRadialGradient(ball.x, ball.y, 0, ball.x, ball.y, ball.radius*2.5);
+    bgrad.addColorStop(0,'rgba(255,255,255,0.9)');
+    bgrad.addColorStop(0.5,'rgba(255,255,255,0.5)');
+    bgrad.addColorStop(1,'rgba(255,255,255,0)');
+    ctx.fillStyle = bgrad; ctx.beginPath(); ctx.arc(ball.x,ball.y,ball.radius*2.5,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(ball.x,ball.y,ball.radius,0,Math.PI*2); ctx.fill();
+
+    // paddle
+    ctx.fillStyle = '#2a2a2a'; ctx.strokeStyle = '#505050'; ctx.lineWidth=2;
+    ctx.fillRect(game.paddle.x, game.paddle.y, game.paddle.width, game.paddle.height);
+    ctx.strokeRect(game.paddle.x, game.paddle.y, game.paddle.width, game.paddle.height);
+
+    // bullets
+    game.bullets.forEach(b=>{
+      ctx.fillStyle = '#909090'; ctx.shadowBlur = 8; ctx.shadowColor = 'rgba(255,255,255,0.5)';
+      ctx.fillRect(b.x-3,b.y,6,12); ctx.shadowBlur = 0;
+    });
+
+    // power-ups
+    game.powerUps.forEach(pu=>{
+      ctx.save(); ctx.translate(pu.x, pu.y); ctx.rotate(pu.age * 0.06);
+      ctx.fillStyle = 'rgba(120,120,120,0.8)'; ctx.shadowBlur = 20; ctx.shadowColor = 'rgba(150,150,150,0.9)';
+      ctx.fillRect(-pu.size/2, -pu.size/2, pu.size, pu.size); ctx.shadowBlur=0;
+      ctx.font = 'bold 22px Arial'; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillStyle='#fff'; ctx.fillText('🔫',0,0);
+      ctx.restore();
+    });
+
+    // particles
+    game.particles.forEach(p=>{
+      let c = p.color||'#fff';
+      let r=255,g=255,b=255;
+      if (c[0]==='#' && c.length===7){
+        r=parseInt(c.substr(1,2),16); g=parseInt(c.substr(3,2),16); b=parseInt(c.substr(5,2),16);
+      }
+      ctx.fillStyle = `rgba(${r},${g},${b},${clamp(p.opacity,0,1)})`;
+      ctx.beginPath(); ctx.arc(p.x,p.y,p.size,0,Math.PI*2); ctx.fill();
+    });
+
+    // combo
+    if (game.combo > 1){
+      const comboY = 150;
+      const comboOpacity = Math.min(game.comboTimer / 60, 1);
+      ctx.font = 'bold 48px monospace'; ctx.textAlign='center';
+      ctx.fillStyle = `rgba(160,160,160,${comboOpacity})`; ctx.shadowBlur=15; ctx.shadowColor='rgba(100,100,100,0.8)';
+      ctx.fillText(`${game.combo}x COMBO`, CANVAS_WIDTH/2, comboY); ctx.shadowBlur=0;
+      const multiplier = Math.min(1 + (game.combo * 0.2), 5).toFixed(1);
+      ctx.font = '20px monospace'; ctx.fillStyle = `rgba(180,180,180,${comboOpacity*0.8})`;
+      ctx.fillText(`${multiplier}x POINTS`, CANVAS_WIDTH/2, comboY + 35);
+      const barWidth = 200, barHeight=6; const barX = CANVAS_WIDTH/2 - barWidth/2, barY = comboY + 50;
+      ctx.fillStyle = 'rgba(50,50,50,0.5)'; ctx.fillRect(barX, barY, barWidth, barHeight);
+      const timePercent = game.comboTimer / 180;
+      const grad = ctx.createLinearGradient(barX,0,barX+barWidth,0); grad.addColorStop(0,'#808080'); grad.addColorStop(1,'#404040');
+      ctx.fillStyle = grad; ctx.fillRect(barX, barY, barWidth * timePercent, barHeight);
+    }
+  }
+
+  // overlay control (also manages hint visibility)
+  function openOverlay(name){
+    // hide all overlays first
+    moodSelect.style.display = 'none';
+    menu.style.display = 'none';
+    paused.style.display = 'none';
+    levelComplete.style.display = 'none';
+    gameOver.style.display = 'none';
+    storyWrap.style.display = 'none';
+    // hint: only show when menu/mood/overlays are visible (NOT during active 'playing' state)
+    document.getElementById('hint').style.display = 'none';
+
+    if (name === 'mood') {
+      moodSelect.style.display='flex';
+      document.getElementById('hint').style.display = 'block';
+    }
+    if (name === 'menu') {
+      menu.style.display='flex';
+      document.getElementById('hint').style.display = 'block';
+    }
+    if (name === 'paused') {
+      paused.style.display='flex';
+      document.getElementById('hint').style.display = 'block';
+    }
+    if (name === 'levelComplete') {
+      levelComplete.style.display='flex';
+      document.getElementById('hint').style.display = 'block';
+    }
+    if (name === 'gameOver') {
+      gameOver.style.display='flex';
+      document.getElementById('hint').style.display = 'block';
+    }
+    if (name === 'story') {
+      storyWrap.style.display = 'flex';
+      document.getElementById('hint').style.display = 'none';
+    }
+  }
+
+  // input
+  window.addEventListener('keydown', (e)=>{
+    // double-space detection for launching ball
+    if (e.key === ' ') {
+      const now = Date.now();
+      if (ballOnPaddle) {
+        if (now - lastSpaceTime <= DOUBLE_SPACE_WINDOW) {
+          // double-space detected -> launch straight up
+          launchBallFromPaddle();
+          lastSpaceTime = 0;
+        } else {
+          // record time for possible second tap
+          lastSpaceTime = now;
+        }
+      } else {
+        // normal pause toggle
+        if (state === 'playing') { state = 'paused'; openOverlay('paused'); cancelAnim(); }
+        else if (state === 'paused') { state = 'playing'; openOverlay(null); startAnim(); }
+      }
+    } else {
+      game.keys[e.key] = true;
+    }
+  });
+  window.addEventListener('keyup', (e)=>{ if (e.key !== ' ') game.keys[e.key] = false; });
+
+  // start/next/retry logic
+  function startGame(fromSaved=true){
+    if (!selectedMood) {
+      openOverlay('mood');
+      return;
+    }
+    const savedLevel = localStorage.getItem('fragmentsLevel');
+    const savedScore = localStorage.getItem('fragmentsScore');
+    if (fromSaved && savedLevel && parseInt(savedLevel,10) > 1){
+      currentLevel = parseInt(savedLevel,10);
+      score = savedScore ? parseInt(savedScore,10) : score;
+      startBtn.textContent = 'CONTINUE';
+    } else {
+      currentLevel = 1; score = 0; localStorage.setItem('fragmentsLevel','1'); localStorage.setItem('fragmentsScore','0');
+      startBtn.textContent = 'BEGIN';
+    }
+    ballsRemaining = 5; retriesLeft = 4;
+    initLevel(currentLevel);
+    state = 'playing';
+    openOverlay(null); // this will hide hint because playing
+    startAnim();
+    playMoodAudio();
+  }
+
+  function nextLevel(){
+    const next = currentLevel + 1;
+    if (next > 100){
+      state = 'gameOver';
+      gameOverQuote.textContent = "You've restored all the fragments. Peace returns.";
+      localStorage.removeItem('fragmentsLevel'); localStorage.removeItem('fragmentsScore');
+      openOverlay('gameOver');
+      return;
+    }
+    currentLevel = next;
+    localStorage.setItem('fragmentsLevel', String(next));
+    localStorage.setItem('fragmentsScore', String(score));
+    ballsRemaining = 5; retriesLeft = 4;
+    initLevel(next);
+    state = 'playing';
+    openOverlay(null);
+    startAnim();
+  }
+
+  function retryLevel(){
+    if (retriesLeft <= 0) { showNotif("No more retries remain.", 1400); return; }
+    retriesLeft -= 1;
+    const levelToRetry = failedLevel ? failedLevel : currentLevel;
+    currentLevel = levelToRetry;
+    if (savedBricks) {
+      game.bricks = JSON.parse(JSON.stringify(savedBricks));
+    } else {
+      initLevel(currentLevel);
+    }
+    game.particles = []; game.powerUps = []; game.activePowerUps = []; game.bullets=[];
+    game.ball.x = CANVAS_WIDTH/2; game.ball.y = game.paddle.y - 20;
+    game.ball.dx = 0; game.ball.dy = 0;
+    game.ball.trail = [];
+    ballOnPaddle = true;
+    ballsRemaining = 5;
+    state = 'playing';
+    openOverlay(null);
+    startAnim();
+  }
+
+  // Start Over (current level) — resets score
+  function startOverCurrentLevel(){
+    // reset score, reset retries/balls, reinit level bricks
+    score = 0;
+    ballsRemaining = 5; retriesLeft = 4;
+    initLevel(currentLevel);
+    state = 'playing';
+    openOverlay(null);
+    startAnim();
+    showNotif(`Restarted Level ${currentLevel} (score reset)`, 1200);
+  }
+
+  function saveClearOnFinish(clear=true){
+    if (clear){
+      localStorage.removeItem('fragmentsLevel'); localStorage.removeItem('fragmentsScore');
+    } else {
+      localStorage.setItem('fragmentsLevel', String(currentLevel));
+      localStorage.setItem('fragmentsScore', String(score));
+    }
+  }
+
+  // notifications
+  let notifTimer = null;
+  function showNotif(text, ms=1200){
+    notif.textContent = text; notif.style.display='block';
+    if (notifTimer) clearTimeout(notifTimer);
+    notifTimer = setTimeout(()=>{ notif.style.display='none'; notifTimer=null; }, ms);
+  }
+  function showRandomQuote(kind, cb){
+    const q = pick(quotes[kind] || quotes.start);
+    cb && cb(q);
+  }
+
+  // animation loop
+  function loop(){
+    if (state === 'playing') {
+      updateGame();
+      drawGame();
+    } else {
+      drawGame();
+    }
+    gameLoopId = requestAnimationFrame(loop);
+  }
+  function startAnim(){ if (!gameLoopId) loop(); }
+  function cancelAnim(){ if (gameLoopId) { cancelAnimationFrame(gameLoopId); gameLoopId = null; } }
+
+  // button events
+  startBtn.addEventListener('click', ()=> startGame(true));
+  startOverBtn.addEventListener('click', ()=> startOverCurrentLevel());
+  nextBtn.addEventListener('click', ()=> nextLevel());
+  retryBtn.addEventListener('click', ()=> retryLevel());
+  restartBtn.addEventListener('click', ()=> startOverCurrentLevel());
+
+  // mood controls
+  function setMood(mood){
+    selectedMood = mood;
+    localStorage.setItem('fragmentsMood', mood);
+    moodCalm.classList.toggle('selected', mood === 'calm');
+    moodAggressive.classList.toggle('selected', mood === 'aggressive');
+  }
+  moodCalm.addEventListener('click', ()=> setMood('calm'));
+  moodAggressive.addEventListener('click', ()=> setMood('aggressive'));
+  moodContinue.addEventListener('click', ()=>{
+    if (!selectedMood) { showNotif('Pick a mood first', 1200); return; }
+    // close story/menu and show menu
+    openOverlay('menu');
+    updateMenuContinue();
+    // initialize widgets and start mood audio (user gesture)
+    waitForSCAndInit(() => { playMoodAudio(); });
+  });
+
+  // soundcloud widget handling
+  function initSoundCloudWidgets(){
+    try {
+      scCalm1Widget = SC.Widget(scCalm1Frame);
+      scCalm2Widget = SC.Widget(scCalm2Frame);
+      scAggWidget = SC.Widget(scAggFrame);
+      // wire finish events: calm tracks toggle between each other, aggressive loops
+      scCalm1Widget.bind(SC.Widget.Events.FINISH, ()=> {
+        // switch to calm2
+        scCalm2Widget && scCalm2Widget.play();
+      });
+      scCalm2Widget.bind(SC.Widget.Events.FINISH, ()=> {
+        // switch to calm1
+        scCalm1Widget && scCalm1Widget.play();
+      });
+      scAggWidget.bind(SC.Widget.Events.FINISH, ()=> {
+        // loop aggressive
+        scAggWidget && scAggWidget.play();
+      });
+    } catch(e){
+      console.warn('SC init error', e);
+    }
+  }
+
+  function waitForSCAndInit(cb){
+    if (window.SC && SC.Widget) {
+      initSoundCloudWidgets();
+      cb && cb();
+    } else {
+      setTimeout(()=> waitForSCAndInit(cb), 250);
+    }
+  }
+
+  function stopAllSC(){
+    try { scCalm1Widget && scCalm1Widget.pause(); scCalm1Widget && scCalm1Widget.seekTo(0); } catch(e){}
+    try { scCalm2Widget && scCalm2Widget.pause(); scCalm2Widget && scCalm2Widget.seekTo(0); } catch(e){}
+    try { scAggWidget && scAggWidget.pause(); scAggWidget && scAggWidget.seekTo(0); } catch(e){}
+  }
+
+  function playMoodAudio(){
+    // ensure widgets ready
+    waitForSCAndInit(()=>{
+      stopAllSC();
+      if (selectedMood === 'calm') {
+        // pick random calm track to start
+        if (Math.random() < 0.5) scCalm1Widget && scCalm1Widget.play();
+        else scCalm2Widget && scCalm2Widget.play();
+      } else if (selectedMood === 'aggressive') {
+        scAggWidget && scAggWidget.play();
+      }
+    });
+  }
+
+  // launch ball from paddle (double-space) -> STRAIGHT UP
+  function launchBallFromPaddle(){
+    if (!ballOnPaddle) return;
+    ballOnPaddle = false;
+    game.ball.dx = 0;
+    game.ball.dy = -game.baseSpeed * game.levelSpeedBoost;
+  }
+
+  // drag paddle with mouse
+  let dragging = false;
+  canvas.addEventListener('mousedown', (e)=>{
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    if (mx >= game.paddle.x && mx <= game.paddle.x + game.paddle.width) dragging = true;
+  });
+  window.addEventListener('mousemove', (e)=>{
+    if (!dragging) return;
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    game.paddle.x = clamp(mx - game.paddle.width/2, 0, CANVAS_WIDTH - game.paddle.width);
+  });
+  window.addEventListener('mouseup', ()=> dragging = false);
+
+  // save on unload
+  window.addEventListener('beforeunload', ()=> {
+    localStorage.setItem('fragmentsLevel', String(currentLevel));
+    localStorage.setItem('fragmentsScore', String(score));
+    if (selectedMood) localStorage.setItem('fragmentsMood', selectedMood);
+  });
+
+  // menu update
+  function updateMenuContinue(){
+    const savedLevel = localStorage.getItem('fragmentsLevel');
+    if (savedLevel && parseInt(savedLevel,10) > 1){
+      continueBlock.innerHTML = `<div class="muted small">CONTINUE FROM</div><div style="font-size:22px;font-weight:700">LEVEL ${savedLevel}</div>`;
+      startBtn.textContent = 'CONTINUE';
+    } else {
+      continueBlock.innerHTML = '';
+      startBtn.textContent = 'BEGIN';
+    }
+  }
+  updateMenuContinue();
+
+  // observer to update overlays
+  const observer = new MutationObserver(()=>{ 
+    if (levelComplete.style.display === 'flex') {
+      levelStats.innerHTML = '';
+      if (game.maxCombo > 5) {
+        levelStats.innerHTML = `<div style="font-size:18px;color:#ffb86b">🔥 MAX COMBO: ${game.maxCombo}x</div>`;
+        if (game.perfectHits > 0) levelStats.innerHTML += `<div style="color:#59f0ff;margin-top:6px">⭐ ${game.perfectHits} Perfect Hits</div>`;
+      }
+      nextBtn.textContent = currentLevel >= 100 ? 'FINISH' : 'CONTINUE';
+    }
+    if (gameOver.style.display === 'flex') {
+      finalScore.textContent = score;
+      retryBtn.disabled = retriesLeft <= 0;
+      retryBtn.classList.toggle('disabled', retriesLeft <= 0);
+    }
+  });
+  observer.observe(levelComplete, { attributes: true, attributeFilter: ['style']});
+  observer.observe(gameOver, { attributes: true, attributeFilter: ['style']});
+
+  // Story text content (scroll like film credits)
+  const storyText = [
+    "The world ended quietly.",
+    "No explosions. No screams.",
+    "Just… stillness.",
+    "",
+    "And in that stillness, a man named Arthur opened his eyes.",
+    "",
+    "He stood before a sky of shattered glass — each piece floating, glowing faintly in the void. Every fragment reflected a memory he could no longer reach. His name was all he remembered.",
+    "",
+    "“Arthur,” a voice echoed from somewhere inside the darkness.",
+    "“You broke the world. Now, you must rebuild it.”",
+    "",
+    "The voice belonged to Iris, or at least what was left of her — a digital echo of someone Arthur once knew. The fragments surrounding him pulsed like a heartbeat, waiting.",
+    "",
+    "Arthur reached out. The moment his hand touched one, light burst through the emptiness.",
+    "Pieces began to move. Walls formed. The void turned into a field of floating bricks.",
+    "",
+    "Each brick shimmered with whispers — echoes of laughter, pain, and lost time.",
+    "",
+    "“Break them,” said Iris.",
+    "“Each one holds a piece of your past. But be warned — not every memory wants to be remembered.”",
+    "",
+    "A metallic sphere appeared before Arthur. It glowed with the same hue as his heartbeat.",
+    "A paddle formed beneath it, waiting for his command.",
+    "",
+    "He took a breath.",
+    "He didn’t understand why the world was broken, or what his role in its fall had been — only that the way forward was through the fragments.",
+    "",
+    "He struck the first sphere.",
+    "The sound of shattering glass echoed like thunder.",
+    "",
+    "And so began Arthur’s journey —",
+    "to reclaim his memories,",
+    "to confront the ruins of Elysiom,",
+    "and to discover the truth buried within the FRAGMENTS."
+  ];
+
+  // play story: scroll text up slowly like film credits. Enter skips to menu.
+  function playStoryThenMenu(){
+    storyEl.innerHTML = storyText.map(line => `<div>${line}</div>`).join('');
+    openOverlay('story');
+    storyEl.style.transition = 'transform 25s linear, opacity 1s';
+    // start slightly below and move up
+    requestAnimationFrame(()=>{
+      storyEl.style.transform = 'translateY(120%)';
+      storyEl.style.opacity = '0';
+      // small delay then slide
+      setTimeout(()=>{
+        storyEl.style.transform = 'translateY(-160%)';
+        storyEl.style.opacity = '1';
+      }, 120);
+    });
+    // after 26s go to mood selection (ensures audio gesture)
+    const totalMs = 26000;
+    let storyTimer = setTimeout(()=> {
+      openOverlay('mood');
+      // show hint in mood
+      playCalmIntro(); // play calm intro track as background while in mood/menu
+    }, totalMs);
+
+    // allow Enter to skip story
+    function skipHandler(e){
+      if (e.key === 'Enter') {
+        clearTimeout(storyTimer);
+        document.removeEventListener('keydown', skipHandler);
+        openOverlay('mood');
+        playCalmIntro();
+      }
+    }
+    document.addEventListener('keydown', skipHandler);
+  }
+
+  // calm intro play (when story/menu visible) -> uses calm widgets, starts when user presses Continue
+  function playCalmIntro(){
+    waitForSCAndInit(()=> {
+      // ensure calm players paused then play one quietly (they require user gesture; moodContinue click will be official gesture)
+      stopAllSC();
+      // do NOT auto-play here; moodContinue will be the user gesture to actually play
+    });
+  }
+
+  // initial overlay: show story first if not seen, else show mood
+  const seenIntro = localStorage.getItem('fragmentsSeenIntro');
+  if (!seenIntro) {
+    // play story scroll
+    playStoryThenMenu();
+    localStorage.setItem('fragmentsSeenIntro','1');
+  } else {
+    openOverlay('mood');
+  }
+
+  // start loop
+  loop();
+
+})();
+</script>
+</body>
+</html>
